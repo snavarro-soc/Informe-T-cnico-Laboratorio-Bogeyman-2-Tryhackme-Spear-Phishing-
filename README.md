@@ -2,8 +2,8 @@
 
 ![TryHackMe](https://img.shields.io/badge/TryHackMe-Boogeyman%202-2c5282?style=flat-square)
 ![Herramientas](https://img.shields.io/badge/Tools-Volatility%203%20%7C%20strings%20%7C%20grep-2e7d32?style=flat-square)
-![Enfoque](https://img.shields.io/badge/Enfoque-SOC%20Nivel%201%20%7C%20DFIR-2c5282?style=flat-square)
-![Evidencia](https://img.shields.io/badge/Evidencia-WKSTN--2961.raw-2e7d32?style=flat-square)
+![Enfoque](https://img.shields.io/badge/Enfoque-SOC%20Nivel%201%20%7C%20DFIR-3b5998?style=flat-square)
+![Evidencia](https://img.shields.io/badge/Evidencia-WKSTN--2961.raw-0f766e?style=flat-square)
 
 > [!NOTE]
 > Informe técnico del laboratorio Boogeyman 2 (Spear Phishing) en TryHackMe. Documenta en primera persona cómo resolví el análisis forense en RAM (WKSTN-2961.raw) con Volatility 3, strings y grep, incluyendo metodología de extracción, IOCs, reconstrucción de la cadena de compromiso, MITRE ATT&CK y aprendizajes clave para roles SOC Nivel 1.
@@ -29,6 +29,10 @@
 4. [Consolidado de IOCs y MITRE ATT&CK](#4-consolidado-de-iocs-y-mitre-attck)
 5. [Plan de Contención y Erradicación](#5-plan-de-contención-y-erradicación)
 6. [Conclusión, Aprendizajes y Proyección Profesional](#6-conclusión-aprendizajes-y-proyección-profesional)
+
+---
+
+![Sección 01](https://img.shields.io/badge/SECCI%C3%93N%2001-Resumen%20Ejecutivo-2c5282?style=for-the-badge)
 
 ## 1. Resumen Ejecutivo y Cadena de Compromiso
 
@@ -62,6 +66,10 @@ En este documento registro en primera persona cómo resolví la investigación f
         HKCU:\Software\Microsoft\Windows\CurrentVersion\debug
 ```
 
+---
+
+![Sección 02](https://img.shields.io/badge/SECCI%C3%93N%2002-Metodolog%C3%ADa%20y%20Plantillas-2e7d32?style=for-the-badge)
+
 ## 2. Metodología y Plantillas Estándar
 
 En lugar de volcar procesos completos o usar filtros genéricos que llenan la pantalla de ruido, trabajé con un método de precisión (*francotirador*) combinando plugins de **Volatility 3** con `strings`, `grep -C 5` y comodines regex (`.*`).
@@ -76,10 +84,18 @@ En lugar de volcar procesos completos o usar filtros genéricos que llenan la pa
 > [!TIP]
 > Unir dos términos con `.*` (ejemplo: `"filename.*updater"` o `"schtasks.*/create"`) evita fallos por espacios dobles, comillas o texto variable entre ambas palabras.
 
+---
+
+![Sección 03](https://img.shields.io/badge/SECCI%C3%93N%2003-Resoluci%C3%B3n%20Detallada%20(P9--P15)-3b5998?style=for-the-badge)
+
 ## 3. Resolución Detallada — Preguntas 9 a 15
 
 > [!NOTE]
 > Aquí se documentan paso a paso las **Preguntas 9 a 15** verificadas sobre `WKSTN-2961.raw`. Los artefactos iniciales (`PID 1124`, `PID 4260`, `C:\ProgramData\update.js`, `PID 6216`) se integran como contexto confirmado en el Resumen Ejecutivo.
+
+---
+
+![Pregunta 9](https://img.shields.io/badge/P9-PID%20Padre%20Etapa%202-2c5282?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1204.002%20%E2%86%92%20T1059.007-0f766e?style=flat-square)
 
 ### Pregunta 9 — PID padre del proceso que ejecutó la etapa 2
 
@@ -96,13 +112,15 @@ vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.pslist | grep -w 4260
 - **IOCs / Pistas:**
   - La fila inicia con `4260` y el ejecutable `wscript.exe`.
   - El valor `1124` entre `4260` y `wscript.exe` corresponde a `WINWORD.EXE`.
-- **Respuesta validada:**
 
-```text
-1124
-```
+> [!TIP]
+> **Respuesta validada:** `1124`
 
 - **Utilidad SOC:** Confirma la relación padre-hijo (`WINWORD.EXE [1124]` → `wscript.exe [4260]`) en la fase de **Execution** (`T1204.002` → `T1059.007`).
+
+---
+
+![Pregunta 10](https://img.shields.io/badge/P10-URL%20de%20Descarga%20Etapa%203-2e7d32?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1105-2c5282?style=flat-square)
 
 ### Pregunta 10 — URL de descarga del binario malicioso (Etapa 3)
 
@@ -120,13 +138,19 @@ strings ./Desktop/Artefacts/WKSTN-2961.raw | grep -C 5 "filename.*updater"
   - Petición HTTP JScript: `MSXML2.XMLHTTP` y `Object.Open('GET', url, false);`.
   - Escritura a disco: `ADODB.Stream` hacia `C:\\Windows\\Tasks\\`.
   - Diferencia clave: en disco se llama `updater.exe`, pero la URL remota termina en `update.exe` (sin la `r`).
-- **Respuesta validada:**
+
+> [!TIP]
+> **Respuesta validada:**
 
 ```text
 [https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe](https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe)
 ```
 
 - **Utilidad SOC:** Identifica el servidor de *staging* para bloquear la URL/dominio en proxy y firewall, y buscar peticiones HTTP hacia `update.exe` en el SIEM.
+
+---
+
+![Pregunta 11](https://img.shields.io/badge/P11-PID%20Conexi%C3%B3n%20C2-2c5282?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1071-0f766e?style=flat-square)
 
 ### Pregunta 11 — PID del proceso de conexión C2
 
@@ -144,13 +168,15 @@ vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.netscan | grep -iE "updater|62
   - Protocolo saliente: `TCPv4` en estado `CLOSED`.
   - Binario propietario: `updater.exe`.
   - Identificador asociado: `PID 6216`.
-- **Respuesta validada:**
 
-```text
-6216
-```
+> [!TIP]
+> **Respuesta validada:** `6216`
 
 - **Utilidad SOC:** Vincula el proceso malicioso con el tráfico C2 (`T1071`), habilitando su aislamiento y la extracción inmediata de la IP remota.
+
+---
+
+![Pregunta 12](https://img.shields.io/badge/P12-Ruta%20del%20Binario%20C2-2e7d32?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1036%20%2F%20T1071-2c5282?style=flat-square)
 
 ### Pregunta 12 — Ruta completa del binario C2
 
@@ -167,13 +193,19 @@ vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.cmdline | grep -w 6216
 - **IOCs / Pistas:**
   - Carpeta usada para camuflar el binario: `C:\Windows\Tasks\`.
   - Ejecutable: `updater.exe`.
-- **Respuesta validada:**
+
+> [!TIP]
+> **Respuesta validada:**
 
 ```text
 C:\Windows\Tasks\updater.exe
 ```
 
 - **Utilidad SOC:** Permite recolectar el binario para calcular su hash, bloquearlo en el EDR y alertar sobre ejecuciones desde `C:\Windows\Tasks\`.
+
+---
+
+![Pregunta 13](https://img.shields.io/badge/P13-IP%20y%20Puerto%20C2-2c5282?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1071.001-0f766e?style=flat-square)
 
 ### Pregunta 13 — Dirección IP y puerto del servidor C2
 
@@ -192,13 +224,15 @@ vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.netscan | grep -iE "updater|62
   - IP pública C2 (destino): `128.199.95.189`.
   - Puerto remoto C2: `8080`.
   - Ventana de *check-ins*: `2023-08-21` de `14:14:13` a `14:16:11`.
-- **Respuesta validada:**
 
-```text
-128.199.95.189:8080
-```
+> [!TIP]
+> **Respuesta validada:** `128.199.95.189:8080`
 
-- **Utilidad SOC:** Endpoint exacto de C2 (`T1071`) para bloqueo inmediato en el firewall perimetral y búsqueda histórica en logs de red/SIEM.
+- **Utilidad SOC:** Endpoint exacto de C2 (`T1071.001`) para bloqueo inmediato en el firewall perimetral y búsqueda histórica en logs de red/SIEM.
+
+---
+
+![Pregunta 14](https://img.shields.io/badge/P14-Ruta%20del%20Adjunto%20Malicioso-2e7d32?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1566.001-2c5282?style=flat-square)
 
 ### Pregunta 14 — Ruta completa del archivo adjunto malicioso
 
@@ -216,13 +250,19 @@ vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.cmdline | grep -iE "1124|Resum
   - Usuario comprometido: `maxine.beck`.
   - Carpeta temporal de Outlook: `INetCache\Content.Outlook\WQHGZCFI\`.
   - Nombre exacto (espacio antes del paréntesis): `Resume_WesleyTaylor (002).doc`.
-- **Respuesta validada:**
+
+> [!TIP]
+> **Respuesta validada:**
 
 ```text
 C:\Users\maxine.beck\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\WQHGZCFI\Resume_WesleyTaylor (002).doc
 ```
 
 - **Utilidad SOC:** Confirma el punto de entrada en disco (`T1566.001`) y permite buscar copias en caché dentro de `Content.Outlook` en otros equipos.
+
+---
+
+![Pregunta 15](https://img.shields.io/badge/P15-Comando%20de%20Persistencia-2c5282?style=flat-square) ![Fase](https://img.shields.io/badge/MITRE-T1053.005-0f766e?style=flat-square)
 
 ### Pregunta 15 — Comando completo de persistencia (`schtasks`)
 
@@ -241,7 +281,9 @@ strings ./Desktop/Artefacts/WKSTN-2961.raw | grep -i "schtasks.*/create"
   - Frecuencia: diaria (`/SC DAILY`) a las `09:00` (`/ST 09:00`).
   - Ejecución oculta: PowerShell con `-NonI -W hidden -c`.
   - Clave de Registro con payload Base64: `HKCU:\Software\Microsoft\Windows\CurrentVersion\debug`.
-- **Respuesta validada:**
+
+> [!TIP]
+> **Respuesta validada:**
 
 ```text
 schtasks /Create /F /SC DAILY /ST 09:00 /TN Updater /TR 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String((gp HKCU:\Software\Microsoft\Windows\CurrentVersion debug).debug)))\"'
@@ -249,7 +291,14 @@ schtasks /Create /F /SC DAILY /ST 09:00 /TN Updater /TR 'C:\Windows\System32\Win
 
 - **Utilidad SOC:** Documenta la persistencia (`T1053.005`). Para erradicar la amenaza no basta con borrar `updater.exe`; hay que eliminar la tarea `Updater` y el valor `debug` del Registro.
 
+---
+
+![Sección 04](https://img.shields.io/badge/SECCI%C3%93N%2004-IOCs%20y%20MITRE%20ATT%26CK-0f766e?style=for-the-badge)
+
 ## 4. Consolidado de IOCs y MITRE ATT&CK
+
+> [!NOTE]
+> Matriz consolidada de artefactos extraídos exclusivamente de la evidencia aislada `WKSTN-2961.raw` (laboratorio Boogeyman 2 en TryHackMe).
 
 | Tipo | Indicador (IOC) | Rol en la intrusión | MITRE ATT&CK |
 | :--- | :--- | :--- | :--- |
@@ -262,18 +311,39 @@ schtasks /Create /F /SC DAILY /ST 09:00 /TN Updater /TR 'C:\Windows\System32\Win
 | **Tarea** | `Updater` (`DAILY` a las `09:00`) | Persistencia vía `schtasks /Create` | `T1053.005` |
 | **Registro** | `HKCU:\Software\Microsoft\Windows\CurrentVersion\debug` | Payload Base64 ejecutado en memoria (`IEX`) | `T1112` / `T1059.001` |
 
+---
+
+![Sección 05](https://img.shields.io/badge/SECCI%C3%93N%2005-Plan%20de%20Contenci%C3%B3n%20y%20Erradicaci%C3%B3n-2c5282?style=for-the-badge)
+
 ## 5. Plan de Contención y Erradicación
+
+> [!NOTE]
+> Secuencia operativa recomendada desde una perspectiva **Blue Team / SOC** para detener la comunicación C2, limpiar el host comprometido y prevenir recurrencias.
+
+![Fase 1](https://img.shields.io/badge/PASO%201-Contenci%C3%B3n%20Inmediata-2c5282?style=flat-square)
 
 - [ ] Aislar `WKSTN-2961` (`10.10.49.181`) de la red corporativa.
 - [ ] Bloquear `128.199.95.189:8080` y `files.boogeymanisback.lol` en firewall, DNS y proxy.
+
+![Fase 2](https://img.shields.io/badge/PASO%202-Erradicaci%C3%B3n%20en%20Endpoint-0f766e?style=flat-square)
+
 - [ ] Finalizar `updater.exe` (`PID 6216`) y validar ausencia de `wscript.exe` residuales.
 - [ ] Eliminar `C:\Windows\Tasks\updater.exe`, `C:\ProgramData\update.js` y el adjunto en `Content.Outlook\WQHGZCFI\`.
 - [ ] Borrar la tarea `Updater` (`schtasks /Delete /TN Updater /F`) y el valor `debug` en `HKCU:\Software\Microsoft\Windows\CurrentVersion`.
+
+![Fase 3](https://img.shields.io/badge/PASO%203-Threat%20Hunting%20y%20Detecci%C3%B3n-2e7d32?style=flat-square)
+
 - [ ] Ejecutar *threat hunting* en SIEM/EDR buscando conexiones a `128.199.95.189:8080`, descargas de `update.exe` y comandos `schtasks /create` invocando `powershell.exe -NonI -W hidden`.
+
+---
+
+![Sección 06](https://img.shields.io/badge/SECCI%C3%93N%2006-Conclusi%C3%B3n%20y%20Proyecci%C3%B3n-1b5e20?style=for-the-badge)
 
 ## 6. Conclusión, Aprendizajes y Proyección Profesional
 
 Con **Boogeyman 2: Spear Phishing** completo la trilogía **Boogeyman** (`Boogeyman 1`, `Boogeyman 2` y `Boogeyman 3`), sumando el análisis forense en memoria RAM a mi flujo de investigación defensiva. Más que resolver preguntas aisladas, este laboratorio me obligó a demostrar causalidad real entre procesos, sistema de archivos, tráfico de red y persistencia.
+
+![Aprendizajes](https://img.shields.io/badge/06.1-Aprendizajes%20T%C3%A9cnicos-2c5282?style=flat-square)
 
 ### Qué aprendí técnicamente
 
@@ -281,8 +351,13 @@ Con **Boogeyman 2: Spear Phishing** completo la trilogía **Boogeyman** (`Boogey
 - **Atención a detalles críticos:** Comprobé que el binario en disco (`updater.exe`) puede diferir del nombre remoto (`update.exe`) y aprendí a leer la dirección del tráfico en `windows.netscan` (`TCPv4` origen víctima → destino C2) ignorando ruido `UDPv4`/`UDPv6`.
 - **Análisis de persistencia *fileless*:** Desglosar el comando `schtasks /Create` me mostró cómo se encadena una tarea programada con PowerShell oculto y código Base64 en el Registro (`HKCU:\Software\Microsoft\Windows\CurrentVersion\debug`), entendiendo por qué la erradicación exige limpiar ambos vectores.
 
+![Proyección](https://img.shields.io/badge/06.2-Aporte%20SOC%20Nivel%201-2e7d32?style=flat-square)
+
 ### Cómo aporta a mi carrera como Analista SOC Nivel 1
 
 - **Autonomía en Incident Response:** Cuando no hay un SIEM con la alerta masticada, saber pivotar desde un `PID` hasta su proceso padre, línea de comandos, socket C2 y mecanismo de persistencia me permite investigar evidencia cruda con criterio propio.
 - **Playbook reutilizable:** Las plantillas y el formato estándar (razonamiento, comando, punto exacto de corte, IOCs, utilidad SOC y mapeo **MITRE ATT&CK**) quedan listos para replicar en futuros incidentes y laboratorios.
 - **Comunicación accionable:** Estructurar el hallazgo desde el correo de phishing hasta el plan de erradicación refleja cómo documento un caso técnico para escalar correctamente entre SOC Nivel 1, Nivel 2 e Incident Response.
+
+> [!TIP]
+> **Trilogía Boogeyman completada:** `Boogeyman 1` (tráfico de red) · **`Boogeyman 2`** (memoria RAM) · `Boogeyman 3` (logs/SIEM) — documentados bajo la misma metodología de análisis forense e Incident Response (`@snavarro-soc`).
