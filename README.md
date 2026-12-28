@@ -8,254 +8,281 @@
 > [!NOTE]
 > Informe técnico del laboratorio Boogeyman 2 (Spear Phishing) en TryHackMe. Documenta en primera persona cómo resolví el análisis forense en RAM (WKSTN-2961.raw) con Volatility 3, strings y grep, incluyendo metodología de extracción, IOCs, reconstrucción de la cadena de compromiso, MITRE ATT&CK y aprendizajes clave para roles SOC Nivel 1.
 
----
-
-## Ficha Técnica del Análisis
+## Ficha Técnica
 
 | Campo | Detalle |
 | :--- | :--- |
 | **Analista** | Sebastián Navarro M. (`@snavarro-soc` / `NavarroSoc`) |
 | **Fecha** | 17 de diciembre de 2026 |
 | **Laboratorio** | Boogeyman 2 — Spear Phishing (TryHackMe) |
-| **Evidencia analizada** | `WKSTN-2961.raw` (volcado de memoria RAM) |
-| **Plataforma** | Terminal Linux (máquina de investigación TryHackMe) |
+| **Evidencia** | `WKSTN-2961.raw` (volcado de memoria RAM) |
+| **Plataforma** | Terminal Linux (VM de investigación TryHackMe) |
 | **Herramientas** | `Volatility 3`, `strings`, `grep` |
 | **Equipo comprometido** | `WKSTN-2961` (`10.10.49.181` — usuario `maxine.beck`) |
 | **Serie** | Trilogía Boogeyman (`Boogeyman 1` · **`Boogeyman 2`** · `Boogeyman 3`) |
 
----
-
-## Tabla de Contenidos
+## Contenido
 
 1. [Resumen Ejecutivo y Cadena de Compromiso](#1-resumen-ejecutivo-y-cadena-de-compromiso)
-2. [Metodología y Plantillas Estándar (Método Francotirador)](#2-metodología-y-plantillas-estándar-método-francotirador)
+2. [Metodología y Plantillas Estándar](#2-metodología-y-plantillas-estándar)
 3. [Resolución Detallada — Preguntas 9 a 15](#3-resolución-detallada--preguntas-9-a-15)
-4. [Consolidado de Indicadores de Compromiso (IOCs) y MITRE ATT&CK](#4-consolidado-de-indicadores-de-compromiso-iocs-y-mitre-attck)
-5. [Plan de Contención y Erradicación (Enfoque Blue Team)](#5-plan-de-contención-y-erradicación-enfoque-blue-team)
+4. [Consolidado de IOCs y MITRE ATT&CK](#4-consolidado-de-iocs-y-mitre-attck)
+5. [Plan de Contención y Erradicación](#5-plan-de-contención-y-erradicación)
 6. [Conclusión, Aprendizajes y Proyección Profesional](#6-conclusión-aprendizajes-y-proyección-profesional)
-
----
 
 ## 1. Resumen Ejecutivo y Cadena de Compromiso
 
-En este informe documento en primera persona cómo abordé y resolví la investigación forense en memoria del incidente **Spear Phishing (Boogeyman 2)** sobre la imagen `WKSTN-2961.raw`. El objetivo fue reconstruir el ciclo completo de la intrusión sin recurrir a volcados masivos innecesarios, aislando cada proceso, artefacto de red, URL de descarga y mecanismo de persistencia directamente desde la RAM.
-
-### Flujo de la Intrusión Reconstruido
+En este documento registro en primera persona cómo resolví la investigación forense en memoria del laboratorio **Spear Phishing (Boogeyman 2)** sobre `WKSTN-2961.raw`, reconstruyendo el ataque de extremo a extremo con consultas puntuales directamente sobre la RAM.
 
 ```text
-[Vector de Entrada — Delivery | T1566.001]
+[Delivery | T1566.001]
   OUTLOOK.EXE (PID 1440) -> Resume - Application for Junior IT Analyst Role.eml
-    └── Adjunto en caché: ...\INetCache\Content.Outlook\WQHGZCFI\Resume_WesleyTaylor (002).doc
+    └── Caché: ...\INetCache\Content.Outlook\WQHGZCFI\Resume_WesleyTaylor (002).doc
           │
           ▼
-[Ejecución Inicial y Etapa 2 — Execution | T1204.002 -> T1059.007]
-  WINWORD.EXE (PID 1124)
-    └── wscript.exe (PID 4260) -> C:\ProgramData\update.js
+[Execution | T1204.002 -> T1059.007]
+  WINWORD.EXE (PID 1124) -> wscript.exe (PID 4260) -> C:\ProgramData\update.js
           │
           ▼
-[Descarga / Staging — Installation]
+[Staging | T1105]
   MSXML2.XMLHTTP (GET) + ADODB.Stream
-    └── URL remota: [https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe](https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe)
-    └── Archivo guardado en disco: C:\Windows\Tasks\updater.exe
+    └── URL: [https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe](https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe)
+    └── Disco: C:\Windows\Tasks\updater.exe
           │
           ▼
-[Comando y Control (C2) | T1071]
+[Command and Control | T1071]
   C:\Windows\Tasks\updater.exe (PID 6216)
-    └── TCPv4: 10.10.49.181 (ephemeral) ──► 128.199.95.189:8080 (CLOSED)
-    └── Ventana observada: 2023-08-21 | 14:14:13 a 14:16:11 UTC
+    └── TCPv4: 10.10.49.181 ──► 128.199.95.189:8080 (CLOSED)
+    └── Ventana: 2023-08-21 | 14:14:13 a 14:16:11
           │
           ▼
-[Persistencia | T1053.005]
+[Persistence | T1053.005]
   schtasks /Create /F /SC DAILY /ST 09:00 /TN Updater
-    └── PowerShell oculto (-NonI -W hidden) decodificando payload Base64 en:
+    └── PowerShell oculto (-NonI -W hidden) ejecutando Base64 desde:
         HKCU:\Software\Microsoft\Windows\CurrentVersion\debug
 ```
 
----
+## 2. Metodología y Plantillas Estándar
 
-## 2. Metodología y Plantillas Estándar (Método Francotirador)
+En lugar de volcar procesos completos o usar filtros genéricos que llenan la pantalla de ruido, trabajé con un método de precisión (*francotirador*) combinando plugins de **Volatility 3** con `strings`, `grep -C 5` y comodines regex (`.*`).
 
-Cuando trabajé sobre el volcado `WKSTN-2961.raw`, volcar procesos enteros (`windows.memmap`) o lanzar búsquedas genéricas (`grep -i "updater.exe"`) generaba cientos de líneas de ruido del sistema operativo. Por eso adopté un enfoque directo de **consultas filtradas y con contexto (`-C 5` y regex `.*`)** que me permitió replicar el mismo flujo limpio durante todo el análisis.
-
-| Objetivo de búsqueda | Plantilla estándar | Qué modificar en futuros laboratorios |
+| Objetivo | Plantilla estándar | Qué modificar |
 | :--- | :--- | :--- |
-| **Buscar código o variables cercanas en RAM** | `strings RUTA_DEL_ARCHIVO \| grep -C 5 "PALABRA1.*PALABRA2"` | Ruta al `.raw`, número de líneas de contexto (`5`) y dos palabras clave unidas por `.*` |
-| **Obtener PPID o verificar proceso por PID** | `vol -f RUTA_DEL_DUMP windows.pslist \| grep -w PID_OBJETIVO` | Ruta al `.raw` y el número de `PID` exacto a consultar |
-| **Extraer ruta completa y argumentos** | `vol -f RUTA_DEL_DUMP windows.cmdline \| grep -iE "PID\|NOMBRE"` | Ruta al `.raw`, el `PID` del proceso y una palabra distintiva del archivo |
-| **Identificar IP:Puerto C2 y PID asociado** | `vol -f RUTA_DEL_DUMP windows.netscan \| grep -iE "NOMBRE\|PID"` | Ruta al `.raw`, nombre del binario malicioso y su `PID` |
+| **Buscar código cercano en RAM** | `strings RUTA_ARCHIVO \| grep -C 5 "PALABRA1.*PALABRA2"` | Ruta `.raw`, líneas de contexto y dos palabras clave |
+| **Consultar PPID por PID** | `vol -f RUTA_DUMP windows.pslist \| grep -w PID` | Ruta `.raw` y PID exacto |
+| **Extraer ruta y argumentos** | `vol -f RUTA_DUMP windows.cmdline \| grep -iE "PID\|NOMBRE"` | Ruta `.raw`, PID y palabra clave |
+| **Identificar IP:Puerto C2 y PID** | `vol -f RUTA_DUMP windows.netscan \| grep -iE "NOMBRE\|PID"` | Ruta `.raw`, binario y PID |
 
 > [!TIP]
-> **Por qué funciona `.*` en `grep`:** Unir dos términos mediante `.*` (ejemplo: `"filename.*updater"` o `"schtasks.*/create"`) evita falsos negativos provocados por espacios dobles, comillas o texto variable entre ambas palabras clave.
-
----
+> Unir dos términos con `.*` (ejemplo: `"filename.*updater"` o `"schtasks.*/create"`) evita fallos por espacios dobles, comillas o texto variable entre ambas palabras.
 
 ## 3. Resolución Detallada — Preguntas 9 a 15
 
 > [!NOTE]
-> Esta sección conserva la documentación paso a paso consolidada en mi informe técnico validado (**Preguntas 9 a 15**), donde quedó registrada cada extracción verificada directamente sobre `WKSTN-2961.raw`. Los artefactos previos de la cadena (`PID 1124`, `PID 4260`, `C:\ProgramData\update.js` y `PID 6216`) se integran como contexto verificado en el Resumen Ejecutivo.
-
----
+> Aquí se documentan paso a paso las **Preguntas 9 a 15** verificadas sobre `WKSTN-2961.raw`. Los artefactos iniciales (`PID 1124`, `PID 4260`, `C:\ProgramData\update.js`, `PID 6216`) se integran como contexto confirmado en el Resumen Ejecutivo.
 
 ### Pregunta 9 — PID padre del proceso que ejecutó la etapa 2
 
 **Enunciado:** *¿Cuál es el PID padre del proceso que ejecutó la carga útil de la etapa 2?*
 
-- **Mi razonamiento:** Sabía que el proceso que ejecutó la carga útil de la etapa 2 (`wscript.exe`) tenía el **PID `4260`**. Como `windows.cmdline` no expone el identificador del proceso padre (`PPID`), consulté `windows.pslist` filtrado exactamente por `4260` (`-w`) para obtener el valor en una sola línea limpia.
-
-- **Comando ejecutado:**
+- **Razonamiento:** `wscript.exe` (etapa 2) correspondía al PID `4260`. Como `windows.cmdline` no muestra el proceso padre (`PPID`), filtré `windows.pslist` exactamente por `4260` para obtener el `PPID` en una sola línea.
+- **Comando:**
 
 ```bash
 vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.pslist | grep -w 4260
 ```
 
-- **Ruta exacta de extracción / Dónde cortar:**
-  1. Leer la línea resultante de izquierda a derecha.
-  2. Primera columna = `PID` (`4260`), segunda columna = `PPID` (`1124`), tercera columna = `ImageFileName` (`wscript.exe`).
+- **Dónde cortar:** Leer de izquierda a derecha: primera columna = `PID` (`4260`), segunda columna = `PPID` (`1124`), tercera = `wscript.exe`.
+- **IOCs / Pistas:**
+  - La fila inicia con `4260` y el ejecutable `wscript.exe`.
+  - El valor `1124` entre `4260` y `wscript.exe` corresponde a `WINWORD.EXE`.
+- **Respuesta validada:**
 
-- **Pistas / IOCs identificados:**
-  - La línea inicia con el `PID 4260` y el ejecutable `wscript.exe`.
-  - El valor `1124` situado inmediatamente entre `4260` y `wscript.exe` corresponde a `WINWORD.EXE`.
+```text
+1124
+```
 
-> [!TIP]
-> **Respuesta validada:**
-> ```text
-> 1124
-> ```
-
-- **Utilidad en un SOC:** Confirma la relación causal padre-hijo (`WINWORD.EXE [PID 1124]` → `wscript.exe [PID 4260]`) en la fase de **Execution** (`T1204.002` → `T1059.007`), demostrando que el documento de Word detonó directamente el intérprete de scripts.
-
----
+- **Utilidad SOC:** Confirma la relación padre-hijo (`WINWORD.EXE [1124]` → `wscript.exe [4260]`) en la fase de **Execution** (`T1204.002` → `T1059.007`).
 
 ### Pregunta 10 — URL de descarga del binario malicioso (Etapa 3)
 
 **Enunciado:** *¿Qué URL se utiliza para descargar el binario malicioso ejecutado por la carga útil de la etapa 2?*
 
-- **Mi razonamiento:** Buscar solo `updater.exe` arrojaba más de 200 líneas de ruido de Windows, y exigir `http` + `updater.exe` en la misma línea fallaba. Al encontrar una asignación de código (`var filename = "updater.exe";`), cambié la estrategia a `grep -C 5 "filename.*updater"` para traer las 5 líneas previas y posteriores del script `update.js`, revelando la variable `var url` justo debajo.
-
-- **Comando ejecutado:**
+- **Razonamiento:** Filtrar solo por `updater.exe` devolvía demasiado ruido de Windows. Al detectar la variable `var filename = "updater.exe";`, ejecuté `grep -C 5 "filename.*updater"` para ver 5 líneas arriba y abajo del script `update.js`, aislando la variable `var url`.
+- **Comando:**
 
 ```bash
 strings ./Desktop/Artefacts/WKSTN-2961.raw | grep -C 5 "filename.*updater"
 ```
 
-- **Ruta exacta de extracción / Dónde cortar:**
-  1. Avanzar hasta la última aparición del bloque JavaScript repetido en memoria.
-  2. Ubicar la línea `var url = "..."` inmediatamente debajo de `var filename = "updater.exe";`.
-  3. Copiar únicamente el texto entre comillas, desde `https` hasta `update.exe`.
+- **Dónde cortar:** Ir a la última aparición del bloque JScript repetido en RAM, ubicar `var url = "..."` debajo de `var filename = "updater.exe";` y copiar de `https` hasta `update.exe` sin comillas.
+- **IOCs / Pistas:**
+  - Petición HTTP JScript: `MSXML2.XMLHTTP` y `Object.Open('GET', url, false);`.
+  - Escritura a disco: `ADODB.Stream` hacia `C:\\Windows\\Tasks\\`.
+  - Diferencia clave: en disco se llama `updater.exe`, pero la URL remota termina en `update.exe` (sin la `r`).
+- **Respuesta validada:**
 
-- **Pistas / IOCs identificados:**
-  - Bloque JScript con objeto de solicitud HTTP: `MSXML2.XMLHTTP` y `Object.Open('GET', url, false);`.
-  - Objeto para escritura en disco: `ADODB.Stream`.
-  - Ruta destino configurada en la víctima: `C:\\Windows\\Tasks\\`.
-  - **Hallazgo clave:** En disco el ejecutable se guarda como `updater.exe`, pero en la URL remota figura como **`update.exe`** (sin la `r`), razón por la cual filtrar ambos términos juntos impedía hallar el enlace.
+```text
+[https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe](https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe)
+```
 
-> [!TIP]
-> **Respuesta validada:**
-> ```text
-> [https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe](https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe)
-> ```
-
-- **Utilidad en un SOC:** Permite identificar el servidor de alojamiento (*staging server*), bloquear la URL y dominio en proxy/firewall perimetral, y buscar en los logs HTTP/DNS del SIEM si otros equipos descargaron el mismo binario.
-
----
+- **Utilidad SOC:** Identifica el servidor de *staging* para bloquear la URL/dominio en proxy y firewall, y buscar peticiones HTTP hacia `update.exe` en el SIEM.
 
 ### Pregunta 11 — PID del proceso de conexión C2
 
 **Enunciado:** *¿Cuál es el PID del proceso malicioso utilizado para establecer la conexión C2?*
 
-- **Mi razonamiento:** Utilicé el plugin `windows.netscan` de Volatility 3 porque correlaciona los sockets TCP/UDP en memoria con el `PID` y el binario propietario. Filtrar con `grep -iE "updater|6216"` me permitió confirmar en una sola consulta qué proceso sostenía el canal de Comando y Control.
-
-- **Comando ejecutado:**
+- **Razonamiento:** `windows.netscan` correlaciona los sockets TCP/UDP en RAM con su proceso propietario. Filtrar por `updater|6216` confirma en una sola consulta qué PID inició la comunicación C2.
+- **Comando:**
 
 ```bash
 vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.netscan | grep -iE "updater|6216"
 ```
 
-- **Ruta exacta de extracción / Dónde cortar:**
-  1. Localizar una línea con protocolo `TCPv4`.
-  2. Leer el número entero ubicado inmediatamente antes del nombre `updater.exe`.
+- **Dónde cortar:** En cualquier fila `TCPv4`, leer el número entero ubicado justo antes de `updater.exe`.
+- **IOCs / Pistas:**
+  - Protocolo saliente: `TCPv4` en estado `CLOSED`.
+  - Binario propietario: `updater.exe`.
+  - Identificador asociado: `PID 6216`.
+- **Respuesta validada:**
 
-- **Pistas / IOCs identificados:**
-  - Protocolo saliente: `TCPv4` con estado `CLOSED`.
-  - Binario propietario del socket: `updater.exe`.
-  - Identificador de proceso asociado: `PID 6216`.
+```text
+6216
+```
 
-> [!TIP]
-> **Respuesta validada:**
-> ```text
-> 6216
-> ```
-
-- **Utilidad en un SOC:** Vincula de forma inequívoca un proceso en ejecución (`updater.exe`) con tráfico de red externo hacia el servidor C2 (`T1071`), habilitando el aislamiento del proceso y la extracción de la IP remota desde esa misma salida.
-
----
+- **Utilidad SOC:** Vincula el proceso malicioso con el tráfico C2 (`T1071`), habilitando su aislamiento y la extracción inmediata de la IP remota.
 
 ### Pregunta 12 — Ruta completa del binario C2
 
 **Enunciado:** *¿Cuál es la ruta de archivo completa del proceso malicioso utilizado para establecer la conexión C2?*
 
-- **Mi razonamiento:** Una vez confirmado el `PID 6216` (`updater.exe`), consulté `windows.cmdline` filtrando exactamente por ese número (`-w 6216`) para leer su ruta absoluta en la columna de argumentos (`Args`) sin repetir escaneos costosos.
-
-- **Comando ejecutado:**
+- **Razonamiento:** Confirmado el PID `6216`, `windows.cmdline` entrega la ruta absoluta en la columna `Args` sin escaneos adicionales.
+- **Comando:**
 
 ```bash
 vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.cmdline | grep -w 6216
 ```
 
-- **Ruta exacta de extracción / Dónde cortar:**
-  1. Leer la columna derecha (`Args`) de la línea `6216 updater.exe`.
-  2. Copiar la ruta completa omitiendo las comillas dobles.
-
-- **Pistas / IOCs identificados:**
+- **Dónde cortar:** Leer la columna derecha (`Args`) de `6216 updater.exe` y quitar las comillas dobles.
+- **IOCs / Pistas:**
   - Carpeta usada para camuflar el binario: `C:\Windows\Tasks\`.
-  - Nombre del ejecutable: `updater.exe`.
+  - Ejecutable: `updater.exe`.
+- **Respuesta validada:**
 
-> [!TIP]
-> **Respuesta validada:**
-> ```text
-> C:\Windows\Tasks\updater.exe
-> ```
+```text
+C:\Windows\Tasks\updater.exe
+```
 
-- **Utilidad en un SOC:** Facilita recolectar la muestra para cálculo de hash (SHA-256), bloquear su ejecución en el EDR y crear reglas de detección sobre binarios ejecutándose desde `C:\Windows\Tasks\`.
-
----
+- **Utilidad SOC:** Permite recolectar el binario para calcular su hash, bloquearlo en el EDR y alertar sobre ejecuciones desde `C:\Windows\Tasks\`.
 
 ### Pregunta 13 — Dirección IP y puerto del servidor C2
 
 **Enunciado:** *¿Cuál es la dirección IP y el puerto de la conexión C2 iniciada por el binario malicioso? (Formato: Dirección IP: Puerto)*
 
-- **Mi razonamiento:** Reutilicé directamente la salida de `windows.netscan` obtenida en la Pregunta 11. Ignorando los sockets locales `UDPv4`/`UDPv6` (`0.0.0.0` / `::`), las filas `TCPv4` muestran primero la dirección origen (víctima) y luego la dirección destino (servidor C2), lo que permite extraer `IP:Puerto` sin ejecutar un comando adicional.
-
-- **Comando ejecutado:**
+- **Razonamiento:** Reutilicé directamente la salida de `windows.netscan` de la Pregunta 11. Descartando los sockets locales `UDPv4`/`UDPv6`, cada fila `TCPv4` lista primero el origen (víctima) y luego el destino (C2).
+- **Comando:**
 
 ```bash
 vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.netscan | grep -iE "updater|6216"
 ```
 
-- **Ruta exacta de extracción / Dónde cortar:**
-  1. Descartar todas las líneas `UDPv4` y `UDPv6`.
-  2. En cualquiera de las líneas `TCPv4`, saltar el primer par de datos (`10.10.49.181` y el puerto efímero de origen: `63291`, `63298`, `63299`, `63308`, `63331`, `63339`, `63348`, `63350`).
-  3. Tomar el segundo par situado justo antes de `CLOSED`: `128.199.95.189` y puerto `8080`.
-  4. Unir ambos valores con dos puntos sin espacios.
+- **Dónde cortar:** Ignorar `UDPv4`/`UDPv6`. En cualquier fila `TCPv4`, saltar el origen (`10.10.49.181` y puerto efímero) y tomar el destino situado justo antes de `CLOSED`: `128.199.95.189` y `8080`, unidos por dos puntos.
+- **IOCs / Pistas:**
+  - IP víctima (origen): `10.10.49.181` (puertos efímeros `63291`, `63298`, `63299`, `63308`, `63331`, `63339`, `63348`, `63350`).
+  - IP pública C2 (destino): `128.199.95.189`.
+  - Puerto remoto C2: `8080`.
+  - Ventana de *check-ins*: `2023-08-21` de `14:14:13` a `14:16:11`.
+- **Respuesta validada:**
 
-- **Pistas / IOCs identificados:**
-  - IP interna de la víctima (origen): `10.10.49.181`.
-  - IP pública del servidor C2 (destino): `128.199.95.189`.
-  - Puerto remoto de escucha C2: `8080`.
-  - Ventana temporal de *check-ins* observada: `2023-08-21` entre `14:14:13` y `14:16:11`.
+```text
+128.199.95.189:8080
+```
 
-> [!TIP]
-> **Respuesta validada:**
-> ```text
-> 128.199.95.189:8080
-> ```
-
-- **Utilidad en un SOC:** Identifica el endpoint exacto de Comando y Control (`T1071`) para bloqueo inmediato en el firewall perimetral y búsqueda histórica (*threat hunting*) en logs de red/SIEM.
-
----
+- **Utilidad SOC:** Endpoint exacto de C2 (`T1071`) para bloqueo inmediato en el firewall perimetral y búsqueda histórica en logs de red/SIEM.
 
 ### Pregunta 14 — Ruta completa del archivo adjunto malicioso
 
 **Enunciado:** *¿Cuál es la ruta de archivo completa del archivo adjunto de correo electrónico malicioso según el volcado de memoria?*
 
-- **Mi razonamiento:** Cuando un usuario abre un adjunto directamente desde Outlook, Windows lo extrae en la caché temporal `INetCache\Content.Outlook
+- **Razonamiento:** Al abrir un adjunto desde Outlook, Windows lo guarda temporalmente en `INetCache\Content.Outlook` y pasa esa ruta a `WINWORD.EXE` (`PID 1124`). Filtrar `windows.cmdline` por `1124|Resume` muestra el correo `.eml` y el documento `.doc`.
+- **Comando:**
+
+```bash
+vol -f ./Desktop/Artefacts/WKSTN-2961.raw windows.cmdline | grep -iE "1124|Resume"
+```
+
+- **Dónde cortar:** Ignorar `OUTLOOK.EXE` (`PID 1440`, archivo `.eml`). En `1124 WINWORD.EXE`, saltar la ruta de Office y `/n "`, y copiar desde `C:\Users\maxine.beck` hasta `.doc` sin comillas.
+- **IOCs / Pistas:**
+  - Usuario comprometido: `maxine.beck`.
+  - Carpeta temporal de Outlook: `INetCache\Content.Outlook\WQHGZCFI\`.
+  - Nombre exacto (espacio antes del paréntesis): `Resume_WesleyTaylor (002).doc`.
+- **Respuesta validada:**
+
+```text
+C:\Users\maxine.beck\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\WQHGZCFI\Resume_WesleyTaylor (002).doc
+```
+
+- **Utilidad SOC:** Confirma el punto de entrada en disco (`T1566.001`) y permite buscar copias en caché dentro de `Content.Outlook` en otros equipos.
+
+### Pregunta 15 — Comando completo de persistencia (`schtasks`)
+
+**Enunciado:** *El atacante implantó una tarea programada justo después de establecer la función de devolución de llamada C2. ¿Cuál es el comando completo que utilizó el atacante para mantener el acceso persistente?*
+
+- **Razonamiento:** En Windows, las tareas programadas por consola se crean con `schtasks /create`. Filtrar `WKSTN-2961.raw` con `grep -i "schtasks.*/create"` aísla el comando completo sin depender de mayúsculas ni texto previo.
+- **Comando:**
+
+```bash
+strings ./Desktop/Artefacts/WKSTN-2961.raw | grep -i "schtasks.*/create"
+```
+
+- **Dónde cortar:** Ignorar el bloque Base64 previo (`BkAGUAcg...==;`). Empezar en `schtasks /Create` (después de `;`) y terminar en la comilla simple `'` posterior a `debug)))\\"'`, excluyendo el punto y coma final y el mensaje `'Schtasks persistence established...`.
+- **IOCs / Pistas:**
+  - Nombre de tarea: `Updater`.
+  - Frecuencia: diaria (`/SC DAILY`) a las `09:00` (`/ST 09:00`).
+  - Ejecución oculta: PowerShell con `-NonI -W hidden -c`.
+  - Clave de Registro con payload Base64: `HKCU:\Software\Microsoft\Windows\CurrentVersion\debug`.
+- **Respuesta validada:**
+
+```text
+schtasks /Create /F /SC DAILY /ST 09:00 /TN Updater /TR 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NonI -W hidden -c \"IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String((gp HKCU:\Software\Microsoft\Windows\CurrentVersion debug).debug)))\"'
+```
+
+- **Utilidad SOC:** Documenta la persistencia (`T1053.005`). Para erradicar la amenaza no basta con borrar `updater.exe`; hay que eliminar la tarea `Updater` y el valor `debug` del Registro.
+
+## 4. Consolidado de IOCs y MITRE ATT&CK
+
+| Tipo | Indicador (IOC) | Rol en la intrusión | MITRE ATT&CK |
+| :--- | :--- | :--- | :--- |
+| **Correo (`.eml`)** | `Resume - Application for Junior IT Analyst Role.eml` | Señuelo de phishing (`OUTLOOK.EXE`, `PID 1440`) | `T1566.001` |
+| **Adjunto** | `...\INetCache\Content.Outlook\WQHGZCFI\Resume_WesleyTaylor (002).doc` | Documento abierto en `WINWORD.EXE` (`PID 1124`) | `T1204.002` |
+| **Script Etapa 2** | `C:\ProgramData\update.js` | Descargador ejecutado por `wscript.exe` (`PID 4260`) | `T1059.007` |
+| **URL Staging** | `https://files.boogeymanisback.lol/aa2a9c53cbb80416d3b47d85538d9971/update.exe` | Descarga HTTP de la Etapa 3 (`MSXML2.XMLHTTP`) | `T1105` |
+| **Binario C2** | `C:\Windows\Tasks\updater.exe` (`PID 6216`) | Cliente C2 camuflado en `Tasks\` | `T1036` / `T1071` |
+| **IP:Puerto C2** | `128.199.95.189:8080` | Endpoint remoto de Command and Control (`TCPv4`) | `T1071.001` |
+| **Tarea** | `Updater` (`DAILY` a las `09:00`) | Persistencia vía `schtasks /Create` | `T1053.005` |
+| **Registro** | `HKCU:\Software\Microsoft\Windows\CurrentVersion\debug` | Payload Base64 ejecutado en memoria (`IEX`) | `T1112` / `T1059.001` |
+
+## 5. Plan de Contención y Erradicación
+
+- [ ] Aislar `WKSTN-2961` (`10.10.49.181`) de la red corporativa.
+- [ ] Bloquear `128.199.95.189:8080` y `files.boogeymanisback.lol` en firewall, DNS y proxy.
+- [ ] Finalizar `updater.exe` (`PID 6216`) y validar ausencia de `wscript.exe` residuales.
+- [ ] Eliminar `C:\Windows\Tasks\updater.exe`, `C:\ProgramData\update.js` y el adjunto en `Content.Outlook\WQHGZCFI\`.
+- [ ] Borrar la tarea `Updater` (`schtasks /Delete /TN Updater /F`) y el valor `debug` en `HKCU:\Software\Microsoft\Windows\CurrentVersion`.
+- [ ] Ejecutar *threat hunting* en SIEM/EDR buscando conexiones a `128.199.95.189:8080`, descargas de `update.exe` y comandos `schtasks /create` invocando `powershell.exe -NonI -W hidden`.
+
+## 6. Conclusión, Aprendizajes y Proyección Profesional
+
+Con **Boogeyman 2: Spear Phishing** completo la trilogía **Boogeyman** (`Boogeyman 1`, `Boogeyman 2` y `Boogeyman 3`), sumando el análisis forense en memoria RAM a mi flujo de investigación defensiva. Más que resolver preguntas aisladas, este laboratorio me obligó a demostrar causalidad real entre procesos, sistema de archivos, tráfico de red y persistencia.
+
+### Qué aprendí técnicamente
+
+- **Triage preciso en RAM:** Reemplacé búsquedas ruidosas por filtros puntuales combinando `Volatility 3` (`windows.pslist`, `windows.cmdline`, `windows.netscan`) con `strings`, `grep -C 5` y comodines `.*`.
+- **Atención a detalles críticos:** Comprobé que el binario en disco (`updater.exe`) puede diferir del nombre remoto (`update.exe`) y aprendí a leer la dirección del tráfico en `windows.netscan` (`TCPv4` origen víctima → destino C2) ignorando ruido `UDPv4`/`UDPv6`.
+- **Análisis de persistencia *fileless*:** Desglosar el comando `schtasks /Create` me mostró cómo se encadena una tarea programada con PowerShell oculto y código Base64 en el Registro (`HKCU:\Software\Microsoft\Windows\CurrentVersion\debug`), entendiendo por qué la erradicación exige limpiar ambos vectores.
+
+### Cómo aporta a mi carrera como Analista SOC Nivel 1
+
+- **Autonomía en Incident Response:** Cuando no hay un SIEM con la alerta masticada, saber pivotar desde un `PID` hasta su proceso padre, línea de comandos, socket C2 y mecanismo de persistencia me permite investigar evidencia cruda con criterio propio.
+- **Playbook reutilizable:** Las plantillas y el formato estándar (razonamiento, comando, punto exacto de corte, IOCs, utilidad SOC y mapeo **MITRE ATT&CK**) quedan listos para replicar en futuros incidentes y laboratorios.
+- **Comunicación accionable:** Estructurar el hallazgo desde el correo de phishing hasta el plan de erradicación refleja cómo documento un caso técnico para escalar correctamente entre SOC Nivel 1, Nivel 2 e Incident Response.
