@@ -1,4 +1,4 @@
-# Laboratorio Boogeyman 2: Spear Phishing (TryHackMe)
+# Informe Laboratorio Boogeyman 2: Spear Phishing — Análisis Forense en Memoria RAM (TryHackMe)
 
 ![TryHackMe](https://img.shields.io/badge/TryHackMe-Boogeyman%202-2c5282?style=flat-square)
 ![Herramientas](https://img.shields.io/badge/Tools-Volatility%203%20%7C%20strings%20%7C%20grep-2e7d32?style=flat-square)
